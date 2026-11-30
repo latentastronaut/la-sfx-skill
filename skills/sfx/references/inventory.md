@@ -2,6 +2,8 @@
 
 Every row is an event with a time. Get that time before choosing the sound (`timing.md`).
 
+Look for a preset first: `sfx.py list --job <job> --world <world>` (`worlds.md`). The routes below are the recipes and kit sounds for when none fits or the sound must be tuned.
+
 The usual moments by medium, with the route for each. "kit:" names a category of the free kit (`sfx.py find --categories`); a bare name is a recipe or transform (`sfx.py list <name>`); "fetch" means a real recording from Commons.
 
 ## Video: tutorial, explainer, essay
@@ -27,7 +29,7 @@ The usual moments by medium, with the route for each. "kit:" names a category of
 | Time skip, sped-up footage | A whir, or a clock | `whir`, kit: time |
 | Rewind, "go back" | A falling whir | `whir direction=-1` |
 | Numbers counting up, data | Blips that climb and land on a chime | `count_up seconds=<time it counts>`, kit: data, money |
-| Joke | Record scratch, boing, rimshot | fetch |
+| Joke | Record scratch, boing, rimshot | presets: `list --sound record_scratch`, `list --world cartoon`; a rimshot: fetch |
 | Slow motion, dramatic pause | A build that falls away, or a sub drop alone | `riser_drop`, `sub_drop` |
 | End card, subscribe | A soft sting, a pop on the button | `stinger chord=major`, `pop` |
 | Under narration | A quiet bed | `drone_from`, then `loop` |
@@ -101,7 +103,7 @@ Interface sounds are heard thousands of times. Keep them under 0.3 s, soft, and 
 | A phone call in a story | Real phone tones | `phone kind=ring`, `kind=digits` |
 | Tech and AI: scanning, switching on, appearing | Sci-fi machines | `scifi kind=scan`, `power_up`, `teleport` |
 | A joke, a mistake played for laughs | Boing, falling slide whistle, bonk | `cartoon` |
-| A place under a scene; room under narration | A storm, a dramatic turn | Thunder, placed after the flash (0.3 s overhead, 3 s per kilometre), over looping rain and wind | `thunder`, laid over `rain` and `wind` with `lay` |
+| A storm, a dramatic turn | Thunder, placed after the flash (0.3 s overhead, 3 s per kilometre), over looping rain and wind | `thunder`, laid over `rain` and `wind` with `lay` |
 | A blast, "mind blown", a game explosion | An explosion, the shock on the frame | `explosion size=<0-1>`, `retro kind=explode` for 8-bit |
 | Someone walking | Footsteps, a step on each footfall | `footsteps surface=<wood, concrete, dirt>` (a mark per step); other ground: fetch |
 | A drink poured | Pouring, ending as the glass fills | `pour seconds=<length>` |
@@ -109,8 +111,8 @@ Interface sounds are heard thousands of times. Keep them under 0.3 s, soft, and 
 | A brook close by | A loop | `stream` |
 | A short circuit | A spark | `spark` |
 | Outdoors: a beach, a night | A loop | `ocean`, `crickets` (`crickets count=1` for an awkward silence) |
-| A looping ambience | `rain`, `fire`, `wind`, `room` (room tone under a voice), `bed kind=hum` for machines |
+| A place under a scene; room under narration | A looping ambience | `rain`, `fire`, `wind`, `room` (room tone under a voice), `bed kind=hum` for machines |
 
 ## Sounds with no recipe yet
 
-Footsteps, water (drops, pouring, streams), glass, engines and vehicles, weapons, crowds, animals, birds, doors, magic spells, musical instruments. For these: a fetched recording (`find`), the kit, or say so. Add a recipe when one is needed twice.
+Footsteps on other ground, water drops, glass, engines and vehicles, weapon handling (reloads, casings, ricochets), swords, crowds, most animals, doors, musical instruments. Gunshots, magic spells, birds and owls have presets. For the rest: a fetched recording (`find`), the kit, or say so. SKILL.md lists what has been tried and failed.

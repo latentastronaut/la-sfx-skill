@@ -16,6 +16,7 @@ import sfx_cinematic  # noqa: F401  (registers braam, pass_by)
 import sfx_world  # noqa: F401  (registers spark, crickets, ocean)
 import sfx_more  # noqa: F401  (registers arc, pour, vinyl)
 import sfx_measured  # noqa: F401  (registers footsteps, stream)
+import sfx_bfxr  # noqa: F401  (registers chip, the Bfxr generator)
 import sfx_signals  # noqa: F401  (compounds below use its recipes)
 from sfx_dsp import SR, secs
 from sfx_recipes import LEVELS, part, recipe
@@ -68,7 +69,7 @@ def _build(rng, lead, air=0.7, tone=0.45, root=110.0):
         tone=(0.45, "pitched layer in the riser (0-1); 0 is safe over any music"),
         bright=(0.1, "brightness of the hit (0 dull, 1 sharp)"),
         punch=(0.1, "attack of the hit (0 soft, 1 hard)"),
-        boom=(1.0, "1 = a slam with a held low rumble; lower lets in a pitch-dropping thump, which after a riser was heard as a goofy tom"))
+        boom=(1.0, "1 = a slam with a held low rumble; lower lets in a pitch-dropping thump, which after a riser was heard as a tom drum"))
 def riser_hit(rng, lead, root, weight, tail, gap, air, tone, bright, punch, boom):
     _need(lead - gap, 0.4, "riser_hit")
     r, at = _build(rng, lead - gap, air, tone, root)

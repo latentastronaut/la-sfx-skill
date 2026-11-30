@@ -145,13 +145,14 @@ def _png(path, rgb):
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
 
-    with open(path, "wb") as fh:
+    with open(path, "xb") as fh:                          # never replaces a picture: the caller picks a free name
         fh.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
                  + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
 
 
 def spectrogram(x, path, width=900, height=320, floor_db=-80.0):
     """Write a picture of the sound: waveform on top, then frequency (low at the bottom, log scale 30 Hz-20 kHz) over time.
+    Refuses to replace an existing file (FileExistsError), as write_wav does.
 
     Brighter = louder. Faint horizontal lines mark 100 Hz, 1 kHz and 10 kHz; faint vertical lines mark time
     (the returned legend says how far apart). Returns the legend text.

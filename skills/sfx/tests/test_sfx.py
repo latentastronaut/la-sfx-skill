@@ -3,9 +3,10 @@
 # requires-python = ">=3.10"
 # dependencies = ["numpy", "scipy"]
 # ///
-"""Fast tests of the sfx suite: no network, no listening. About 20 seconds.
+"""Fast tests of the sfx suite: no network, no listening. One to three minutes.
 
-  uv run tests/test_sfx.py"""
+  uv run tests/test_sfx.py
+  SFX_TEST_PRESETS=all uv run tests/test_sfx.py     render every preset, not one take of each sound"""
 import os
 
 for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):   # one thread: the maths here is small, and threads made it
@@ -14,24 +15,32 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import importlib.util  # noqa: E402
 import json  # noqa: E402
+import re  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
+import time  # noqa: E402
 import unittest  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import numpy as np  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+REPO = SCRIPTS.parent.parent.parent
 sys.path.insert(0, str(SCRIPTS))
+import sfx_bfxr  # noqa: E402
 import sfx_check  # noqa: E402
 import sfx_compound  # noqa: E402,F401
 import sfx_dsp as d  # noqa: E402
 import sfx_fx  # noqa: E402
+import sfx_presets  # noqa: E402
 import sfx_recipes  # noqa: E402
 import sfx_sources  # noqa: E402
+from presets import bfxr_buttons  # noqa: E402
 
 BAD = ("CLIP", "SILENT", "CUT_HEAD", "CUT_TAIL", "DC", "PHASE")
+PRESET_SECONDS = 20.0     # the longest one preset may take to render at seed 1
 
 
 def tone(seconds=0.5, hz=440.0, amp=0.5):
@@ -47,8 +56,9 @@ class Recipes(unittest.TestCase):
                 self.assertEqual(x.shape[1], 2)
                 self.assertTrue(np.all(np.isfinite(x)))
                 self.assertLessEqual(np.max(np.abs(x)), 1.0)
-                loop = sfx_recipes.RECIPES[name]["family"] == "bed"       # a loop starts and ends mid-sound on purpose
-                flags = [f for f in sfx_check.measure(x)["flags"] if f.split(":")[0] in BAD and not (loop and f.startswith("CUT_"))]
+                # a loop starts and ends mid-sound on purpose, and Bfxr's edges are as abrupt as Bfxr makes them
+                open_ends = sfx_recipes.RECIPES[name]["family"] == "bed" or name == "chip"
+                flags = [f for f in sfx_check.measure(x)["flags"] if f.split(":")[0] in BAD and not (open_ends and f.startswith("CUT_"))]
                 self.assertEqual(flags, [])
 
     def test_every_kind_of_a_many_kind_recipe_renders(self):
@@ -345,6 +355,49 @@ class Files(unittest.TestCase):
             self.assertIn("riser", run("list").stdout)
             self.assertIn("seconds=", run("list", "riser").stdout)
 
+    def test_pictures_and_pages_are_never_replaced_and_names_stay_in_the_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = lambda *a: subprocess.run([sys.executable, str(SCRIPTS / "sfx.py"), *a], capture_output=True, text=True, cwd=tmp)  # noqa: E731
+            sfx = Path(tmp) / "sfx"
+            self.assertEqual(run("make", "pop", "--variations", "2").returncode, 0)
+            first = (sfx / "pop_v001.wav").read_bytes()
+            for _ in range(2):
+                self.assertEqual(run("audition", "sfx").returncode, 0)
+            page = (sfx / "audition.html").read_text()
+            r = run("audition", "sfx")
+            self.assertTrue(r.stdout.strip().endswith("audition_v003.html"), r.stdout)
+            self.assertEqual((sfx / "audition.html").read_text(), page)
+            self.assertTrue((sfx / "audition_v002.html").exists())
+            r = run("spec", "sfx/pop_v001.wav", "sfx/pop_v002.wav")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue((sfx / "pop_v001.spec_v002.png").exists() and (sfx / "pop_v002.spec_v002.png").exists())
+            self.assertEqual(run("spec", "sfx/pop_v001.wav", "sfx/pop_v002.wav", "--out", "one.png").returncode, 0)
+            self.assertTrue((Path(tmp) / "one.png").exists() and (Path(tmp) / "one_v002.png").exists())
+            self.assertNotEqual(run("spec", "sfx/pop_v001.wav", "--out", "sfx").returncode, 0)
+            for bad in ("../escape", "sub/pop", "/tmp/pop", "a..b"):
+                r = run("make", "pop", "--name", bad)
+                self.assertNotEqual(r.returncode, 0, bad)
+                self.assertIn("plain name", r.stderr)
+            self.assertFalse((Path(tmp) / "escape_v001.wav").exists() or (sfx / "sub").exists())
+            self.assertEqual((sfx / "pop_v001.wav").read_bytes(), first)
+            with self.assertRaises(FileExistsError):
+                sfx_check.spectrogram(tone(), Path(tmp) / "one.png")
+
+    def test_a_recipe_and_a_transform_with_one_name_are_both_listed(self):
+        self.assertIn("room", sfx_recipes.RECIPES)
+        self.assertIn("room", sfx_fx.TRANSFORMS)
+        with tempfile.TemporaryDirectory() as tmp:
+            one = run_cli(tmp, "list", "room").stdout
+            self.assertIn("room  (recipe, bed)", one)
+            self.assertIn("room  (transform)", one)
+            everything = run_cli(tmp, "list").stdout
+            recipes, transforms = everything.split("TRANSFORMS (fx)")
+            self.assertRegex(recipes, r"\n  room +Room tone")
+            self.assertRegex(transforms, r"\n  room +Put the sound in a room")
+            listed = json.loads(run_cli(tmp, "list", "--json").stdout)
+            self.assertIn("room", listed["recipes"])
+            self.assertIn("room", listed["transforms"])
+
 
 class Events(unittest.TestCase):
     def test_a_recipe_reports_where_its_events_are_and_recording_changes_nothing(self):
@@ -380,6 +433,151 @@ class Sources(unittest.TestCase):
                 sfx_sources.fetch("kit:nope", tmp)
             with self.assertRaises(RuntimeError):
                 sfx_sources.fetch("https://example.com/x.wav", tmp)
+
+
+def run_cli(tmp, *a):
+    return subprocess.run([sys.executable, str(SCRIPTS / "sfx.py"), *a], capture_output=True, text=True, cwd=tmp)
+
+
+def preset_sample():
+    """The presets the render test renders: the first take of every sound, or every preset with SFX_TEST_PRESETS=all
+    (all of them take about a minute to render, and the test renders each twice)."""
+    if os.environ.get("SFX_TEST_PRESETS") == "all":
+        return list(sfx_presets.PRESETS)
+    return list({s["sound"]: k for k, s in reversed(list(sfx_presets.PRESETS.items()))}.values())
+
+
+class Presets(unittest.TestCase):
+    """A preset is one exact sound a person kept. tools/verify_presets.py checks the samples against the listening record;
+    these check the mechanism, which needs no record."""
+
+    def test_the_registry_loads_and_no_preset_shares_a_recipes_name(self):
+        self.assertGreater(len(sfx_presets.PRESETS), 70)
+        self.assertEqual(set(sfx_presets.PRESETS) & set(sfx_recipes.RECIPES), set())
+
+        def riser(rng):
+            return np.zeros(100)
+        with self.assertRaises(ValueError) as e:
+            sfx_presets.preset("level_up", "x", "8-bit", "jingle", use="x", level=-20.0, heard="kept")(riser)
+        self.assertIn("recipe", str(e.exception))
+        riser.__name__ = "level_up_8bit_fanfare_plain"
+        with self.assertRaises(ValueError) as e:
+            sfx_presets.preset("level_up", "x", "8-bit", "jingle", use="x", level=-20.0, heard="kept")(riser)
+        self.assertIn("already exists", str(e.exception))
+        riser.__name__ = "level_up_new"
+        with self.assertRaises(ValueError):
+            sfx_presets.preset("level_up", "x", "16 bit", "jingle", use="x", level=-20.0, heard="kept")(riser)
+        self.assertNotIn("level_up_new", sfx_presets.PRESETS)
+
+    def test_presets_render_with_valid_marks_in_time_and_the_same_seed_gives_the_same_samples(self):
+        for name in preset_sample():
+            with self.subTest(name):
+                t0 = time.perf_counter()
+                x, marks = sfx_presets.render_preset(name, seed=1)
+                self.assertLess(time.perf_counter() - t0, PRESET_SECONDS)
+                self.assertEqual((x.ndim, x.shape[1]), (2, 2))
+                self.assertTrue(np.all(np.isfinite(x)) and np.max(np.abs(x)) > 1e-6)
+                self.assertTrue(marks)
+                for k, v in marks.items():
+                    # marks are rounded to the microsecond, so one placed on the last sample can read up to 0.5 us past it
+                    self.assertTrue(0.0 <= v <= len(x) / d.SR + 5e-7, f"{k} at {v}")
+                again, marks_again = sfx_presets.render_preset(name, seed=1)
+                self.assertTrue(np.array_equal(x, again) and marks == marks_again)
+
+    def test_every_preset_is_filed_by_job_world_and_use(self):
+        for name, s in sfx_presets.PRESETS.items():
+            with self.subTest(name):
+                self.assertIn(s["job"], sfx_presets.JOBS)
+                self.assertIn(s["world"], sfx_presets.WORLDS)
+                self.assertIn(s["heard"], sfx_presets.HEARD)
+                self.assertGreater(len(s["use"]), 10)
+                self.assertTrue(s["take"] and s["title"] == sfx_presets.SOUNDS[s["sound"]] and name.startswith(s["sound"]))
+                self.assertIsInstance(s["level"], float)
+
+    def test_make_and_list_work_on_a_preset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = run_cli(tmp, "make", "level_up_arcade_stab", "--variations", "2")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            side = json.loads((Path(tmp) / "sfx" / "level_up_arcade_stab_v001.json").read_text())
+            self.assertEqual((side["preset"], side["world"], side["job"], side["heard"], side["seed"]), ("level_up_arcade_stab", "arcade", "jingle", "kept", 1))
+            self.assertEqual((side["sync"]["at"], side["marks"]), (0.18, {"hit": 0.18}))
+            self.assertAlmostEqual(side["check"]["level"], -19.0, delta=0.2)
+            self.assertTrue(side["tool"].startswith("sfx ") and "_level" not in side)
+            self.assertEqual(json.loads((Path(tmp) / "sfx" / "level_up_arcade_stab_v002.json").read_text())["seed"], 2)
+            bad = run_cli(tmp, "make", "level_up_arcade_stab", "weight=1")
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("no parameters", bad.stderr)
+            self.assertEqual(run_cli(tmp, "audition", "sfx").returncode, 0)
+            self.assertIn("Arcade chord stab", (Path(tmp) / "sfx" / "audition.html").read_text())
+            one = run_cli(tmp, "list", "level_up_arcade_stab").stdout
+            self.assertIn("Marks at seed 1: hit 0.180 s", one)
+            self.assertIn("World: arcade", one)
+            some = run_cli(tmp, "list", "--world", "8-bit", "--job", "jingle").stdout
+            self.assertIn("level_up_8bit_fanfare_plain", some)
+            self.assertNotIn("chip_pickup_s1", some)
+            self.assertNotIn("RECIPES", some)
+            everything = run_cli(tmp, "list").stdout
+            self.assertIn("RECIPES", everything)
+            self.assertIn("PRESETS", everything)
+            self.assertIn("chip_pickup_s1", everything)
+            self.assertNotEqual(run_cli(tmp, "list", "--job", "nope").returncode, 0)
+            listed = json.loads(run_cli(tmp, "list", "--json").stdout)
+            self.assertEqual(set(listed), {"recipes", "transforms", "presets"})
+            self.assertIn("level_up_arcade_stab", listed["presets"])
+            self.assertEqual(set(json.loads(run_cli(tmp, "list", "--world", "8-bit", "--json").stdout)), {"presets"})
+
+    def test_worlds_md_lists_the_presets_there_are(self):
+        spec = importlib.util.spec_from_file_location("worlds_md", REPO / "tools" / "worlds_md.py")
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        self.assertIn(f"{tool.BEGIN}\n{tool.section()}\n{tool.END}", tool.PAGE.read_text(),
+                      "references/worlds.md is out of date: run uv run tools/worlds_md.py")
+
+
+class Bfxr(unittest.TestCase):
+    """The `chip` recipe is a port of Bfxr; `uv run scripts/sfx_bfxr.py` runs its full checks."""
+
+    def test_the_port_matches_its_literal_loop(self):
+        names = ("chip_laser_s1", "chip_explosion_s1", "chip_explosion_s2", "chip_hit_s1")     # flanger and saw, 1-bit noise, white noise
+        cases = [sfx_bfxr.from_bfxr(bfxr_buttons.PRESSES[n][2]) for n in names] + [{"engine": "bfxr2", "wave": "voice", "sustain": 0.05, "decay": 0.1}]
+        for p in cases:
+            a = sfx_bfxr._render(np.random.default_rng(5), p, fast=True)
+            b = sfx_bfxr._render(np.random.default_rng(5), p, fast=False)
+            self.assertEqual(a.shape, b.shape)
+            self.assertLess(float(np.max(np.abs(a - b) / (1.0 + np.abs(b)))), 1e-9)
+
+    def test_a_pasted_sound_is_the_preset_it_came_from(self):
+        for name, (_, _, text) in bfxr_buttons.PRESSES.items():
+            x, _, _ = sfx_recipes.render("chip", seed=1, paste=text)
+            y, _ = sfx_presets.render_preset(name, seed=1)
+            self.assertTrue(np.array_equal(x, y), name)
+
+    def test_buttons_and_settings(self):
+        a, _, _ = sfx_recipes.render("chip", seed=1, preset="laser")
+        b, _, _ = sfx_recipes.render("chip", seed=2, preset="laser")
+        self.assertFalse(a.shape == b.shape and np.allclose(a, b))       # another seed is another press of the button
+        thin = {"wave": "square", "duty": 0.8, "sustain": 0.3, "decay": 0.1}  # a narrow pulse sits well off zero
+        raw = sfx_bfxr.sound(None, **thin)
+        x, _, _ = sfx_recipes.render("chip", **thin)
+        self.assertGreater(abs(np.mean(raw)) / np.max(np.abs(raw)), 0.1)
+        self.assertLess(abs(np.mean(x)) / np.max(np.abs(x)), 0.01)      # the recipe takes the offset out
+        for bad in ({"preset": "laser", "paste": "0,0.5"}, {"preset": "nope"}, {"frequency": "high"}, {"wave": "kazoo"}):
+            with self.assertRaises(ValueError):
+                sfx_recipes.render("chip", **bad)
+        with self.assertRaises(ValueError):                              # silent in Bfxr too: it starts below its own cutoff
+            sfx_recipes.render("chip", wave="square", frequency=0.2, min_frequency=0.5)
+
+    def test_harmonics_stop_where_every_copy_would_alias(self):
+        sfx_bfxr._Plan(sfx_bfxr._full({"harmonics": sfx_bfxr.MAX_HARMONICS}))       # the bound itself is allowed
+        with self.assertRaises(ValueError) as e:
+            sfx_recipes.render("chip", harmonics=1e12)                   # would otherwise run 10^13 passes over the sound
+        self.assertIn("625", str(e.exception))
+
+
+class Release(unittest.TestCase):
+    def test_the_skill_and_the_plugin_have_one_version(self):
+        version = re.search(r'^VERSION = "([^"]+)"', (SCRIPTS / "sfx.py").read_text(), re.M)[1]
+        self.assertEqual(version, json.loads((REPO / ".claude-plugin" / "plugin.json").read_text())["version"])
 
 
 if __name__ == "__main__":

@@ -76,9 +76,10 @@ def stretch(x, rng, factor, window):
     return d.finish(d.stretch(x, factor, window, seed=int(rng.integers(1 << 30))), fade_in=0.2, fade_out=0.5)
 
 
-@transform("Put the sound in a room.", "Distance and size. Short and bright = a tiled room; long and dark = a cave or a trailer tail.",
+@transform("Put the sound in a room.", "The size of the space. Short and bright = a tiled room; long and dark = a cave or a trailer tail. "
+           "It does not move a sound further away (SKILL.md, rule 8).",
            t60=(1.5, "tail length in seconds (0.3 room, 1.5 hall, 4+ cathedral)"),
-           mix=(0.25, "amount of room (0.1 touch, 0.5 far away, 1 only the room)"),
+           mix=(0.25, "amount of room (0.1 touch, 0.5 heavy, 1 only the room)"),
            bright=(0.5, "0 dark, 1 bright"))
 def room(x, rng, t60, mix, bright):
     return d.finish(d.reverb(x, t60, mix, bright, seed=int(rng.integers(1 << 30))), fade_out=min(0.5, t60 * 0.3))

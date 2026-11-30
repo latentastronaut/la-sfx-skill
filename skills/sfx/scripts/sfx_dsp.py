@@ -510,6 +510,18 @@ def normalize(x, peak_db=-1.0):
     return x if p < 1e-9 else x * (db(peak_db) / p)
 
 
+def level(x, target=None, peak_db=-1.0):
+    """The level a file is saved at: its loudest 150 ms set to `target` LUFS, then lowered if its true peak would pass
+    peak_db. target=None: as loud as the true-peak ceiling allows. A kept preset's samples are defined after this step,
+    so it must stay exactly as it is."""
+    if target is not None:
+        x = x * db(target - loudest(x))
+    tp = true_peak_db(x)
+    if target is None or tp > peak_db:
+        x = x * db(peak_db - tp)
+    return x
+
+
 def cut_tail(x, threshold_db=-60.0):
     """Drop the end of a sound once it has fallen for good below threshold (relative to its peak)."""
     level = np.abs(x).max(axis=1) if x.ndim == 2 else np.abs(x)
@@ -576,8 +588,10 @@ def read_audio(path):
             return x[:, :2] if x.ndim == 2 and x.shape[1] > 2 else x
     if not shutil.which("ffmpeg"):
         raise RuntimeError(f"{path.name} is not a plain WAV and ffmpeg is not installed; convert it to WAV first")
-    p = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"],
-                       capture_output=True, timeout=300)
+    # Local files only: a playlist or concat file must not make ffmpeg open a URL, and "file:" stops a name such as
+    # "http:x.mp3" or "pipe:0" being read as a protocol.
+    p = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", f"file:{path.resolve()}",
+                        "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"], capture_output=True, timeout=300)
     if p.returncode != 0:
         raise RuntimeError(f"ffmpeg could not read {path.name}: {p.stderr.decode(errors='replace').strip()}")
     return np.frombuffer(p.stdout, dtype="<f4").reshape(-1, 2).astype(float)

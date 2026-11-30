@@ -1,6 +1,6 @@
 # The repo's pictures
 
-`draw.html` draws the three pictures in `assets/` with code, so they can be made again when something changes (the recipe count is `RECIPES` at the top of its script).
+`draw.html` draws the three pictures in `assets/` with code, so they can be made again when something changes.
 
 | Picture | Open | Size | Used for |
 |---|---|---|---|

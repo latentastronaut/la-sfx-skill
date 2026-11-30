@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><title>sfx: banner, social preview and icon</title>
 <!-- The repo's three pictures, drawn by code. Open with ?v=banner (1680x420), ?v=social (1280x640) or ?v=icon (512x512).
      README.md in this folder has the export commands. The two fonts are in fonts/ (Anton and Geist Mono, both under the
-     SIL Open Font License; see fonts/OFL.txt), so the page needs no network. Change RECIPES when the skill's count changes. -->
+     SIL Open Font License; see fonts/OFL.txt), so the page needs no network. -->
 <style>
 @font-face { font-family: "Anton"; src: url("fonts/Anton-Regular.ttf"); font-weight: 400; }
 @font-face { font-family: "Geist Mono"; src: url("fonts/GeistMono_wght.ttf"); font-weight: 100 900; }
@@ -10,7 +10,6 @@ html, body { margin: 0; background: #0a0a0a } canvas { display: block }
 </style>
 </head><body><canvas id="c"></canvas>
 <script>
-const RECIPES = 53;
 const INK = "#0a0a0a", PAPER = "#ecebe4", GREY = "#85847d", RULE = "#3b3b39", RED = "#ff3d2e", DEEP = "#7a1c14";
 const v = new URLSearchParams(location.search).get("v") || "banner";
 const [W, H] = { banner: [1680, 420], social: [1280, 640], icon: [512, 512] }[v];
@@ -52,7 +51,13 @@ function ground(sunX, sunR) {
   }
 }
 function numbers(x, y, size, step) {
-  [`${RECIPES} RECIPES`, "0 AUDIO FILES", "0 API KEYS"].forEach((t, i) => mono(t, x, y + i * step, size, PAPER, "right"));
+  // the infinity sign is drawn nearly three times the size of the words, centred on their capitals
+  mono(" SOUNDS", x, y, size, PAPER, "right");
+  g.font = `500 ${size}px "Geist Mono"`; g.letterSpacing = `${size * 0.08}px`;
+  const w = g.measureText(" SOUNDS").width; g.letterSpacing = "0px";
+  const big = size * 2.7;
+  mono("\u221e", x - w, y - 0.36 * size + 0.27 * big, big, PAPER, "right");
+  ["0 AUDIO FILES", "0 API KEYS"].forEach((t, i) => mono(t, x, y + (i + 1) * step, size, PAPER, "right"));
 }
 
 function banner() {

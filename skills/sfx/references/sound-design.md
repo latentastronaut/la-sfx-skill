@@ -1,6 +1,6 @@
 # Sound design: what works, and why
 
-Working notes for an agent that cannot hear. Opinions here come from a side-by-side comparison with the wyzowl sfx-kit (measurements and spectrograms) and from standard practice. What has been tuned by ear is listed under "Known-good settings" in SKILL.md.
+Working notes for an agent that cannot hear. Opinions here come from a side-by-side comparison with the wyzowl sfx-kit (measurements and spectrograms) and from standard practice. What has been tuned by ear: the presets (`worlds.md` lists them) and the recipe settings under "Recipes worth knowing" in SKILL.md.
 
 ## What code does well, and what it doesn't
 
@@ -17,8 +17,8 @@ Working notes for an agent that cannot hear. Opinions here come from a side-by-s
 | Rain, fire, wind, room tone | Fair to good, when fitted to a recording | Filtered noise alone is heard as static. They work as many separate events over a moving bed, with band levels copied from a real recording (`ambience.md`). | Fetch a recording when a specific place matters. |
 | Cinematic impact, boom | Fair | The sub and the tail are easy. The first 50 ms of a real hit (wood, metal, air) is complex, and a synthetic attack sounds synthetic: a pitched knock or a bright crack reads as a toy drum. Keep it dark, unpitched and low, with a held rumble between 60 and 170 Hz. | The kit's `cinematic-slam-big`, or `boom_from` a real slam: real attack, synthetic sub and tail. |
 | Real objects: glass, doors, footsteps, cloth, paper, water drops and pouring, engines | Poor (tried from physical models and rejected by ear) | The ear knows these from life. A model needs the physics of each material to pass. | Fetch a recording. |
-| Animals, voices, crowds | No | | Fetch a recording. |
-| Comedy: record scratch, boing, slide whistle | Poor to fair | Recognisable recordings. | Fetch. |
+| Animals, voices, crowds | No (birds, owls and one theatre applause in the realistic beds passed; the crowd "ooh" and "aah" are synthetic stand-ins for a gag) | | Fetch a recording. |
+| Comedy: record scratch, boing, slide whistle | Good, as presets | Kept in the youtube and cartoon worlds after several rounds. | |
 
 ## How a sound is built
 

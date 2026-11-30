@@ -3,13 +3,15 @@
 # requires-python = ">=3.10"
 # dependencies = ["numpy", "scipy"]
 # ///
-"""Make and reshape sound effects with code. No keys, no models, no network.
+"""Make and reshape sound effects with code. No keys, no models; only find and fetch use the network.
 
-  uv run sfx.py list                               every recipe and transform, with when to use it
+  uv run sfx.py list                               every recipe, transform and preset, with when to use it
   uv run sfx.py list riser                         one entry in full, with its parameters
+  uv run sfx.py list --world 8-bit --job jingle    the presets (sounds a person heard and kept) for one world and job
   uv run sfx.py make riser seconds=2 root=A2       render a recipe (parameters as name=value)
   uv run sfx.py make tick --variations 6 --vary 0.15   six different takes of the same sound
   uv run sfx.py make riser_hit lead=1.5            a compound: the hit is exactly 1.5 s into the file
+  uv run sfx.py make level_up_8bit_fanfare_plain   a preset: seed 1 is the exact sound that was kept
   uv run sfx.py lay cues.json                      put sounds on a timeline, each sync point on its event
   uv run sfx.py fx boom_from door.wav drop=-18     transform any sound file
   uv run sfx.py check sfx/*.wav                    measurements and flags, no listening needed
@@ -45,10 +47,11 @@ import sfx_check  # noqa: E402
 import sfx_compound  # noqa: E402,F401  (registers the compound recipes)
 import sfx_dsp as d  # noqa: E402
 import sfx_fx  # noqa: E402
+import sfx_presets  # noqa: E402
 import sfx_recipes  # noqa: E402
 import sfx_sources  # noqa: E402
 
-VERSION = "0.2"
+VERSION = "0.2.0"   # one number for the skill and the plugin; .claude-plugin/plugin.json must match (a test checks)
 TIMING = {"seconds", "lead", "gap", "peak", "drop", "after", "bpm", "slide"}   # --vary never touches these: a take must keep its timing
 
 
@@ -66,10 +69,26 @@ def params(pairs):
     return out
 
 
+def versions(folder, stem, suffix):
+    """The numbers already taken by stem_vNNN<suffix> files in folder."""
+    pat = re.compile(rf"{re.escape(stem)}_v(\d+){re.escape(suffix)}")
+    return [int(m[1]) for f in folder.iterdir() if (m := pat.fullmatch(f.name))]
+
+
 def next_path(out_dir, name):
+    if "/" in name or "\\" in name or ".." in name or Path(name).is_absolute() or Path(name).drive:
+        die(f"the file name {name!r} (--name) must be a plain name: no folder separators, no '..', not an absolute path; "
+            "--out sets the folder")
     out_dir.mkdir(parents=True, exist_ok=True)
-    used = [int(m[1]) for f in out_dir.glob(f"{name}_v*.wav") if (m := re.fullmatch(rf"{re.escape(name)}_v(\d+)", f.stem))]
-    return out_dir / f"{name}_v{max(used, default=0) + 1:03d}.wav"
+    return out_dir / f"{name}_v{max(versions(out_dir, name, '.wav'), default=0) + 1:03d}.wav"
+
+
+def free_path(path):
+    """path if nothing is there yet, else the next free name beside it (a.spec.png, then a.spec_v002.png ...): a
+    picture or page that has been made is never replaced."""
+    if not path.exists():
+        return path
+    return path.with_name(f"{path.stem}_v{max(versions(path.parent, path.stem, path.suffix), default=1) + 1:03d}{path.suffix}")
 
 
 def save(x, out_dir, name, info, args):
@@ -77,11 +96,7 @@ def save(x, out_dir, name, info, args):
         x = d.mono(x)
     own = info.pop("_level", None)
     target = own if args.level is None else (None if args.level == "peak" else float(args.level))
-    if target is not None:
-        x = x * d.db(target - d.loudest(x))                   # level by how loud it hits, so sounds sit together
-    tp = d.true_peak_db(x)
-    if target is None or tp > args.peak:
-        x = x * d.db(args.peak - tp)                          # never above the true-peak ceiling
+    x = d.level(x, target, args.peak)                         # by how loud it hits, so sounds sit together; never above the ceiling
     path = next_path(out_dir, name)
     d.write_wav(path, x, args.bits)
     m = sfx_check.measure(x)
@@ -94,7 +109,7 @@ def save(x, out_dir, name, info, args):
     with open(path.with_suffix(".json"), "x") as fh:
         json.dump(side, fh, indent=1)
     if args.spec:
-        sfx_check.spectrogram(x, path.with_suffix(".spec.png"))
+        sfx_check.spectrogram(x, free_path(path.with_suffix(".spec.png")))
     print(f"{path}  {m['seconds']} s  level {m['level']} LUFS  true peak {m['true_peak_db']} dB  centroid {m['centroid_hz']} Hz")
     if "sync" in info:
         others = "".join(f", {k} {v:.3f}" for k, v in list(info["marks"].items())[1:])
@@ -113,34 +128,103 @@ def vary(spec_params, given, frac, rng):
     return out
 
 
+def pick_presets(args):
+    """The presets that pass --job, --world and --sound, after checking each names something that exists."""
+    for flag, value, known in (("--job", args.job, sfx_presets.JOBS), ("--world", args.world, sfx_presets.WORLDS),
+                               ("--sound", args.sound, sfx_presets.SOUNDS)):
+        if value is not None and value not in known:
+            die(f"{flag} {value!r} is not one of: {', '.join(known)}")
+    return {k: s for k, s in sfx_presets.PRESETS.items()
+            if args.job in (None, s["job"]) and args.world in (None, s["world"]) and args.sound in (None, s["sound"])}
+
+
+def list_preset(name):
+    s = sfx_presets.PRESETS[name]
+    x, marks = sfx_presets.render_preset(name, seed=1)
+    mk = ", ".join(f"{k} {v:.3f} s" for k, v in marks.items())
+    print(f"{name}  (preset of {s['sound']}: {s['title']})\n  {s['take']}\n  Use: {s['use']}\n"
+          f"  Job: {s['job']} ({sfx_presets.JOBS[s['job']]})\n  World: {s['world']} ({sfx_presets.WORLDS[s['world']]})\n"
+          f"  Heard: {s['heard']} ({sfx_presets.HEARD[s['heard']]})\n  Level: {s['level']} LUFS (loudest 150 ms)\n"
+          f"  Loops: {'yes, seamlessly' if s['loops'] else 'no'}\n  Length at seed 1: {len(x) / d.SR:.3f} s\n"
+          f"  Marks at seed 1: {mk}; the first is the sync point. {PRESET_SYNC}\n"
+          f"  No parameters: it is one exact sound. `--variations 3` gives other takes of it, where it has randomness in it.")
+
+
 def cmd_list(args):
-    reg = {**{k: ("recipe", v) for k, v in sfx_recipes.RECIPES.items()}, **{k: ("transform", v) for k, v in sfx_fx.TRANSFORMS.items()}}
+    # (name, kind, entry): a recipe and a transform may share a name (`room`), so this is a list, not a dict by name
+    reg = [(k, "recipe", v) for k, v in sfx_recipes.RECIPES.items()] + [(k, "transform", v) for k, v in sfx_fx.TRANSFORMS.items()]
     if args.name:
-        if args.name not in reg:
+        if args.name in sfx_presets.PRESETS:
+            list_preset(args.name)
+            return
+        found = [(kind, s) for k, kind, s in reg if k == args.name]
+        if not found:
             die(f"nothing named {args.name!r}")
-        kind, s = reg[args.name]
-        lv = f"  Level: {s['level']} LUFS (loudest 150 ms)\n" if s.get("level") is not None else "  Level: keeps the loudness of its input\n"
-        sy = f"  Sync: meets {s['sync']['meets']}. {s['sync']['how']}\n" if "sync" in s else ""
-        print(f"{args.name}  ({kind}{', ' + s['family'] if 'family' in s else ''})\n  {s['about']}\n  Use: {s['use']}\n{sy}{lv}  Parameters:")
-        for k, (default, what) in s["params"].items():
-            print(f"    {k}={default!r}  {what}")
+        if len(found) > 1:
+            print(f"{args.name} is both a recipe (`sfx.py make {args.name}`) and a transform (`sfx.py fx {args.name} <file>`).\n")
+        for i, (kind, s) in enumerate(found):
+            lv = f"  Level: {s['level']} LUFS (loudest 150 ms)\n" if s.get("level") is not None else "  Level: keeps the loudness of its input\n"
+            sy = f"  Sync: meets {s['sync']['meets']}. {s['sync']['how']}\n" if "sync" in s else ""
+            print(("\n" if i else "") + f"{args.name}  ({kind}{', ' + s['family'] if 'family' in s else ''})\n  {s['about']}\n  Use: {s['use']}\n{sy}{lv}  Parameters:")
+            for k, (default, what) in s["params"].items():
+                print(f"    {k}={default!r}  {what}")
         return
+    filtered = args.job or args.world or args.sound
+    presets = pick_presets(args)
     if args.json:
-        print(json.dumps({k: {"kind": kind, **{a: b for a, b in s.items() if a != "fn"}} for k, (kind, s) in reg.items()}, indent=1))
+        out = {} if filtered else {f"{kind}s": {k: {a: b for a, b in s.items() if a != "fn"} for k, kd, s in reg if kd == kind}
+                                   for kind in ("recipe", "transform")}
+        out["presets"] = {k: {a: b for a, b in s.items() if a not in ("fn", "module")} for k, s in presets.items()}
+        print(json.dumps(out, indent=1))
         return
-    for title, pick in (("RECIPES (make)", lambda kd, s: kd == "recipe" and s["family"] != "compound"),
-                        ("COMPOUNDS (make): several sounds on one timeline, built around a sync point", lambda kd, s: s.get("family") == "compound"),
-                        ("TRANSFORMS (fx)", lambda kd, s: kd == "transform")):
-        print(title)
-        for k, (kd, s) in reg.items():
-            if pick(kd, s):
-                print(f"  {k:<13} {s['about']}")
-    print("\n`sfx.py list <name>` shows when to use it and its parameters.")
+    if not filtered:
+        for title, pick in (("RECIPES (make)", lambda kd, s: kd == "recipe" and s["family"] != "compound"),
+                            ("COMPOUNDS (make): several sounds on one timeline, built around a sync point", lambda kd, s: s.get("family") == "compound"),
+                            ("TRANSFORMS (fx)", lambda kd, s: kd == "transform")):
+            print(title)
+            for k, kd, s in reg:
+                if pick(kd, s):
+                    print(f"  {k:<13} {s['about']}")
+        print()
+    print("PRESETS (make): sounds a person heard and kept, by sound; each is world, take: use. --job, --world and --sound narrow the list.")
+    if not presets:
+        print("  none match")
+    width = max((len(k) for k in presets), default=0)
+    for sid in dict.fromkeys(s["sound"] for s in presets.values()):
+        print(f"  {sfx_presets.SOUNDS[sid]} ({sid})")
+        for k, s in presets.items():
+            if s["sound"] == sid:
+                print(f"    {k:<{width}}  {s['world']:<10} {s['take']}: {s['use']}")
+    print("\n`sfx.py list <name>` shows when to use it and its parameters (or a preset's job, world, level and marks).")
+
+
+PRESET_SYNC = "Start the file at (time of the event on screen) minus that mark, so the mark lands on the frame."
+
+
+def make_preset(args):
+    spec = sfx_presets.PRESETS[args.recipe]
+    if args.params:
+        die(f"{args.recipe} is a preset, one exact sound, and takes no parameters; recipes take them (`sfx.py list`)")
+    if args.vary:
+        die("--vary nudges a recipe's parameters, and a preset has none; --variations alone gives other takes")
+    if args.events:
+        die("--events lists the separate events inside a recipe's sound; presets do not record them")
+    for i in range(args.variations):
+        seed = args.seed + i
+        x, marks = sfx_presets.render_preset(args.recipe, seed=seed)
+        first = next(iter(marks))
+        save(x, Path(args.out), args.name or args.recipe,
+             {"preset": args.recipe, "sound": spec["sound"], "job": spec["job"], "world": spec["world"], "heard": spec["heard"],
+              "seed": seed, "sync": {"at": marks[first], "meets": first, "how": PRESET_SYNC}, "marks": marks, "_level": spec["level"],
+              **({"loops": True} if spec["loops"] else {})}, args)
 
 
 def cmd_make(args):
+    if args.recipe in sfx_presets.PRESETS:
+        make_preset(args)
+        return
     if args.recipe not in sfx_recipes.RECIPES:
-        die(f"no recipe named {args.recipe!r}; run `sfx.py list`")
+        die(f"no recipe or preset named {args.recipe!r}; run `sfx.py list`")
     spec, given = sfx_recipes.RECIPES[args.recipe], params(args.params)
     for i in range(args.variations):
         seed = args.seed + i
@@ -276,9 +360,15 @@ def cmd_compare(args):
 
 
 def cmd_spec(args):
+    if args.out and Path(args.out).is_dir():
+        die(f"--out names the picture file to write, not a folder: {args.out}")
     for f in args.files:
-        out = Path(args.out) if args.out else Path(f).with_suffix(".spec.png")
-        print(f"{out}\n  {sfx_check.spectrogram(d.read_audio(f), out)}")
+        try:
+            x = d.read_audio(f)
+        except (FileNotFoundError, RuntimeError) as e:
+            die(str(e))
+        out = free_path(Path(args.out) if args.out else Path(f).with_suffix(".spec.png"))   # several inputs, one --out: _v002, _v003 ...
+        print(f"{out}\n  {sfx_check.spectrogram(x, out)}")
 
 
 def cmd_audition(args):
@@ -292,16 +382,22 @@ def cmd_audition(args):
         png = w.with_suffix(".spec.png")
         if not png.exists():
             sfx_check.spectrogram(d.read_audio(w), png)
-        group = side.get("group") or side.get("recipe") or side.get("transform") or side.get("source") or "other"
+        group = side.get("group") or side.get("recipe") or side.get("preset") or side.get("transform") or side.get("source") or "other"
         chk = side.get("check", {})
+        what = ""
         if "licence" in side:                                 # a fetched sound
             ps = side.get("about", "")
             meta = f"{side.get('seconds', '?')} s · {side.get('source')} · {side.get('licence')}"
+        elif "preset" in side:                                # a preset: one exact sound, no parameters to show
+            p = sfx_presets.PRESETS.get(side["preset"], {})
+            ps = f"preset · {side.get('world')} · {side.get('job')} · heard: {side.get('heard')}"
+            meta = f"{chk.get('seconds', '?')} s · seed {side.get('seed', '?')}"
+            what = f"{p['take']}. {p['use']}." if p else ""
         else:
             how = side.get("recipe") or side.get("transform") or ""
             ps = how + ": " + ", ".join(f"{k}={round(v, 3) if isinstance(v, float) else v}" for k, v in side.get("params", {}).items())
             meta = f"{chk.get('seconds', '?')} s · seed {side.get('seed', '?')}" + (f" · made from {Path(side['source']).name}" if side.get("source") else "")
-        what = (sfx_recipes.RECIPES.get(how) or sfx_fx.TRANSFORMS.get(how) or {}).get("about", "") if "licence" not in side else ""
+            what = (sfx_recipes.RECIPES if "recipe" in side else sfx_fx.TRANSFORMS).get(how, {}).get("about", "")   # `room` is both
         if side.get("sync", {}).get("at") is not None:        # say what the sound is and where it must land, so the listener knows what to judge
             marks = ", ".join(f"{k} at {v:.2f} s" for k, v in side.get("marks", {}).items()) or f"sync point at {side['sync']['at']:.2f} s"
             what += f" Timing: {marks}; meets {side['sync'].get('meets', '')}."
@@ -317,8 +413,9 @@ def cmd_audition(args):
 <div class=what>{html.escape(what)}</div><div class=ps>{html.escape(ps)}</div>{fl}<audio controls preload=auto src="{html.escape(name)}"></audio>
 <img loading=lazy src="{html.escape(png)}"><input class=note placeholder="note (optional)"></div>""")
     page = _PAGE.replace("__FONT__", font).replace("__TITLE__", html.escape(args.title or folder.resolve().name)).replace("__BODY__", "\n".join(body))
-    out = folder / "audition.html"
-    out.write_text(page)
+    out = free_path(folder / "audition.html")                 # a page already made stays: audition_v002.html, ...
+    with open(out, "x") as fh:
+        fh.write(page)
     print(f"file://{out.resolve()}")
 
 
@@ -367,11 +464,11 @@ button{font:inherit;font-size:13px;background:#23252d;color:inherit;border:1px s
 img{width:100%;border-radius:6px;display:block}.note{width:100%;box-sizing:border-box;margin-top:8px;background:#0c0d10;color:inherit;border:1px solid #26282f;border-radius:6px;padding:6px 8px;font:inherit;font-size:13px}
 #bar{position:fixed;left:0;right:0;bottom:0;background:#0c0d10;border-top:1px solid #26282f;padding:10px 16px;display:flex;gap:12px;align-items:center;font-size:13px}
 #help{color:#8b8fa3}</style>
-<h1>__TITLE__</h1><div id=help>Space plays the selected sound. Up / Down moves. K keep, M maybe, X kill. Choices are remembered in this browser.</div>
+<h1>__TITLE__</h1><div id=help>Space plays the selected sound. Up / Down moves. K keep, M maybe, X kill. Choices are remembered in this browser, for every audition page in this folder.</div>
 __BODY__
 <div id=bar><button id=copy>Copy verdicts</button><span id=count></span></div>
 <script>
-const rows=[...document.querySelectorAll('.row')],key='sfx-audition:'+location.pathname;let st={},sel=0;
+const rows=[...document.querySelectorAll('.row')],key='sfx-audition:'+location.pathname.replace(/[^/]*$/,'');let st={},sel=0;
 try{st=JSON.parse(localStorage.getItem(key)||'{}')}catch(e){}
 function save(){try{localStorage.setItem(key,JSON.stringify(st))}catch(e){}}
 function paint(){rows.forEach((r,i)=>{const s=st[r.dataset.name]||{};r.className='row '+(s.v||'')+(i===sel?' sel':'');r.querySelector('.note').value=s.n||''});
@@ -398,7 +495,7 @@ def main():
         p.add_argument("--seed", type=int, default=1, help="same seed + same parameters = the same sound")
         p.add_argument("--variations", type=int, default=1, help="render this many takes (seed, seed+1, ...)")
         p.add_argument("--out", default="sfx", help="output folder (default ./sfx)")
-        p.add_argument("--name", help="file name stem (default: the recipe name)")
+        p.add_argument("--name", help="file name stem, a plain name without folders (default: the recipe name; --out sets the folder)")
         p.add_argument("--level", help="loudness of the loudest 150 ms in LUFS, or 'peak' for as loud as the ceiling allows "
                                        "(default: each recipe's own mix-ready level; transforms keep their input's loudness)")
         p.add_argument("--peak", type=float, default=-1.0, help="true-peak ceiling in dB (default -1)")
@@ -407,8 +504,12 @@ def main():
         p.add_argument("--spec", action="store_true", help="also write a spectrogram picture")
         p.add_argument("--group", help="a heading for the audition page (e.g. the kind of sound being compared)")
 
-    p = sub.add_parser("list"); p.add_argument("name", nargs="?"); p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_list)
-    p = sub.add_parser("make"); p.add_argument("recipe"); common(p)
+    p = sub.add_parser("list"); p.add_argument("name", nargs="?"); p.add_argument("--json", action="store_true")
+    p.add_argument("--job", help="only presets that do this job (" + ", ".join(sfx_presets.JOBS) + ")")
+    p.add_argument("--world", help="only presets from this world (" + ", ".join(sfx_presets.WORLDS) + ")")
+    p.add_argument("--sound", help="only presets of this sound id (`list` shows them in brackets)")
+    p.set_defaults(fn=cmd_list)
+    p = sub.add_parser("make"); p.add_argument("recipe", help="a recipe or a preset"); common(p)
     p.add_argument("--events", action="store_true", help="list every separate event inside the sound (each drop, crackle, chirp, pop) in the "
                    "sidecar, with its time, so a picture can be drawn to them")
     p.add_argument("--vary", type=float, default=0.0, help="with --variations: nudge unset parameters by up to this fraction (0.15 = 15%%)")
@@ -422,7 +523,10 @@ def main():
     p.add_argument("mine"); p.add_argument("reference"); p.add_argument("--at", type=float, default=0.0, help="start in my file, seconds")
     p.add_argument("--ref-at", type=float, default=0.0, help="start in the reference, seconds (8 s are read)"); p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_compare)
-    p = sub.add_parser("spec"); p.add_argument("files", nargs="+"); p.add_argument("--out"); p.set_defaults(fn=cmd_spec)
+    p = sub.add_parser("spec"); p.add_argument("files", nargs="+")
+    p.add_argument("--out", help="the picture to write (default: name.spec.png beside each input). An existing picture is never "
+                                 "replaced: the next free name_v002.png, name_v003.png ... is used, also when several inputs share one --out")
+    p.set_defaults(fn=cmd_spec)
     p = sub.add_parser("find"); p.add_argument("words", nargs="*"); p.add_argument("--source", default="all", choices=("kit", "commons", "all"))
     p.add_argument("--category", help="a kit category (see --categories)"); p.add_argument("--categories", action="store_true", help="list the kit's categories")
     p.add_argument("--limit", type=int, default=8); p.add_argument("--max-seconds", type=float, default=30.0)
@@ -430,7 +534,8 @@ def main():
     p.add_argument("--dir", default="sfx/sources", help="where fetched sounds and the kit catalogue live"); p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_find)
     p = sub.add_parser("fetch"); p.add_argument("ids", nargs="+"); p.add_argument("--dir", default="sfx/sources"); p.add_argument("--group"); p.set_defaults(fn=cmd_fetch)
-    p = sub.add_parser("audition"); p.add_argument("folder"); p.add_argument("--title"); p.set_defaults(fn=cmd_audition)
+    p = sub.add_parser("audition", help="write audition.html in the folder (audition_v002.html ... when one is there already) and print its link")
+    p.add_argument("folder"); p.add_argument("--title"); p.set_defaults(fn=cmd_audition)
     args = ap.parse_args()
     args.fn(args)
 
